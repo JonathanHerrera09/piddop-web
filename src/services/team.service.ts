@@ -3,7 +3,7 @@ import { httpRequest } from "@/services/http";
 export type TeamMember = {
   id: number;
   role: string;
-  user: { name: string; last_name: string; email: string; status: string };
+  user: { name: string; last_name: string; email: string; phone: string; status: string };
   companyRoles: Array<{ id: number; name: string }>;
 };
 export type TeamRole = { id: number; name: string };
@@ -15,6 +15,12 @@ export type TeamMemberPayload = {
   password: string;
   role_ids: number[];
 };
+export async function saveAdminTeamMember(accessToken: string, companyId: number, payload: Partial<TeamMemberPayload> & { status?: string }, memberId?: number) {
+  return httpRequest({ accessToken, body: payload, method: memberId ? "PUT" : "POST", path: `/admin/companies/${companyId}/team${memberId ? `/${memberId}` : ""}` });
+}
+export async function removeAdminTeamMember(accessToken: string, companyId: number, memberId: number) {
+  return httpRequest({ accessToken, method: "DELETE", path: `/admin/companies/${companyId}/team/${memberId}` });
+}
 export async function listCompanyTeam(accessToken: string, companyId: number) {
   return (
     (

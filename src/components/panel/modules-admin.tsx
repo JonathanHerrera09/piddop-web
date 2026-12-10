@@ -44,6 +44,8 @@ import {
   createCompanyTeamMember,
   listAdminCompanyTeam,
   listAdminCompanyTeamRoles,
+  saveAdminTeamMember,
+  removeAdminTeamMember,
   listCompanyTeam,
   listCompanyTeamRoles,
   removeCompanyTeamMember,
@@ -1436,6 +1438,10 @@ function AdminTeamUsers() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<TeamMember | null>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState({ name: "", last_name: "", email: "", phone: "", password: "", role_id: "", status: "active" });
   useEffect(() => {
     if (!session) return;
     void listAdminCompanies(session.tokens.accessToken)
@@ -1447,6 +1453,7 @@ function AdminTeamUsers() {
   }, [session]);
   const loadTeam = useCallback(async () => {
     if (!session || !companyId) return;
+    setError(null);
     try {
       const id = Number(companyId);
       const [nextMembers, nextRoles] = await Promise.all([
@@ -1460,19 +1467,39 @@ function AdminTeamUsers() {
     }
   }, [companyId, session]);
   useEffect(() => void loadTeam(), [loadTeam]);
-  if (error) return <ErrorState message={error} retry={loadTeam} />;
+  const openForm = (member?: TeamMember) => {
+    setEditing(member ?? null);
+    setDraft({ name: member?.user.name ?? "", last_name: member?.user.last_name ?? "", email: member?.user.email ?? "", phone: member?.user.phone ?? "", password: "", role_id: String(member?.companyRoles[0]?.id ?? roles[0]?.id ?? ""), status: member?.user.status ?? "active" });
+    setOpen(true);
+  };
+  const save = async () => {
+    if (!session || !companyId) return;
+    if (!draft.name.trim() || !draft.last_name.trim() || !draft.email.trim() || !draft.phone.trim() || !draft.role_id || (!editing && !draft.password)) { toast.error("Completa todos los campos y selecciona un rol."); return; }
+    if (draft.password && draft.password.length < 8) { toast.error("La contraseña debe tener al menos 8 caracteres."); return; }
+    setSaving(true);
+    try {
+      await saveAdminTeamMember(session.tokens.accessToken, Number(companyId), { name: draft.name.trim(), last_name: draft.last_name.trim(), email: draft.email.trim(), phone: draft.phone.trim(), ...(draft.password ? { password: draft.password } : {}), ...(!editing || Number(draft.role_id) !== editing.companyRoles[0]?.id ? { role_ids: [Number(draft.role_id)] } : {}), ...(editing ? { status: draft.status } : {}) }, editing?.id);
+      setOpen(false); toast.success(editing ? "Usuario actualizado." : "Usuario creado."); await loadTeam();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "No fue posible guardar el usuario."); } finally { setSaving(false); }
+  };
+  const remove = async (member: TeamMember) => {
+    if (!session || !companyId || !window.confirm(`¿Retirar a ${member.user.name} de esta empresa? Su cuenta no se eliminará.`)) return;
+    try { await removeAdminTeamMember(session.tokens.accessToken, Number(companyId), member.id); toast.success("Usuario retirado de la empresa."); await loadTeam(); } catch (e) { toast.error(e instanceof Error ? e.message : "No fue posible retirar el usuario."); }
+  };
+  if (error) return <ErrorState message={error} onRetry={() => void loadTeam()} />;
   return (
     <>
       <PageHeader
         title="Usuarios de empresas"
         desc="Selecciona una empresa para administrar sus usuarios y roles."
+        actions={<Btn onClick={() => openForm()} disabled={!companyId || !roles.length}><Plus className="size-4" /> Nuevo usuario</Btn>}
       />
       <Card className="mb-4 max-w-md">
         <Field label="Empresa">
           <select
             className="h-10 w-full rounded-lg border border-input bg-background px-3"
             value={companyId}
-            onChange={(e) => setCompanyId(e.target.value)}
+            onChange={(e) => { setMembers([]); setRoles([]); setCompanyId(e.target.value); }}
           >
             {companies.map((company) => (
               <option key={company.id} value={company.id}>
@@ -1485,7 +1512,7 @@ function AdminTeamUsers() {
       {!companyId ? (
         <LoadingState label="Cargando empresas..." />
       ) : (
-        <Table head={["Persona", "Roles", "Estado"]}>
+        <Table head={["Persona", "Roles", "Estado", "Acciones"]}>
           {members.map((member) => (
             <tr key={member.id}>
               <Td>
@@ -1498,11 +1525,18 @@ function AdminTeamUsers() {
               <Td>
                 <Status s={member.user.status} />
               </Td>
+              <Td><Btn size="sm" variant="ghost" onClick={() => openForm(member)}>Editar</Btn><Btn size="sm" variant="ghost" className="text-destructive" disabled={member.role === "owner"} onClick={() => void remove(member)}>Retirar</Btn></Td>
             </tr>
           ))}
         </Table>
       )}
-      {roles.length ? null : null}
+      <Modal open={open} onClose={() => !saving && setOpen(false)} title={editing ? "Editar usuario" : "Nuevo usuario"} footer={<><Btn variant="outline" onClick={() => setOpen(false)} disabled={saving}>Cancelar</Btn><Btn onClick={() => void save()} disabled={saving}>{saving ? "Guardando..." : "Guardar"}</Btn></>}>
+        <div className="grid gap-4 md:grid-cols-2">
+          {([ ["name", "Nombre", "text"], ["last_name", "Apellido", "text"], ["email", "Correo", "email"], ["phone", "Teléfono", "tel"], ["password", editing ? "Nueva contraseña (opcional)" : "Contraseña", "password"] ] as const).map(([key, label, type]) => <Field key={key} label={label}><Input type={type} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} /></Field>)}
+          <Field label="Rol"><select className="h-10 w-full rounded-lg border border-input bg-background px-3" value={draft.role_id} onChange={(e) => setDraft({ ...draft, role_id: e.target.value })}><option value="">Selecciona un rol</option>{roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></Field>
+          {editing && <Field label="Estado"><select className="h-10 w-full rounded-lg border border-input bg-background px-3" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}><option value="active">Activo</option><option value="inactive">Inactivo</option><option value="suspended">Suspendido</option></select></Field>}
+        </div>
+      </Modal>
     </>
   );
 }
