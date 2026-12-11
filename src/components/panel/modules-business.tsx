@@ -1427,6 +1427,7 @@ export function Products() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     if (!session || !company) return;
+    setError(null);
     try {
       const [products, nextCategories, nextVariants] = await Promise.all([
         listCatalogProducts(session.tokens.accessToken, company.id, query),
@@ -1434,9 +1435,10 @@ export function Products() {
         listCatalogVariants(session.tokens.accessToken, company.id),
       ]);
       setItems(products);
-      setCategories(nextCategories);
+      const validCategories = nextCategories.filter((category) => category.type === company.type && category.status === "active");
+      setCategories(validCategories);
       setVariants(nextVariants);
-      setCategoryId((id) => id || String(nextCategories[0]?.id ?? ""));
+      setCategoryId((id) => validCategories.some((category) => String(category.id) === id) ? id : String(validCategories[0]?.id ?? ""));
     } catch (reason) {
       setError(serviceErrorMessage(reason));
     }
@@ -1495,8 +1497,10 @@ export function Products() {
     }
   };
   const save = async () => {
-    if (!session || !company || !newName || !newPrice || !categoryId)
+    if (!session || !company || !newName.trim() || !newPrice || !categoryId)
       return toast.error("Completa nombre, categoría y precio.");
+    if (!Number.isFinite(Number(newPrice)) || Number(newPrice) < 0) return toast.error("Ingresa un precio válido.");
+    if (status === "active" && !(draft?.images?.length || imageFiles.length)) return toast.error("Agrega al menos una imagen para activar el producto.");
     setSaving(true);
     try {
       const collectVariantPrices = (variant: CatalogVariant) =>
@@ -1512,7 +1516,7 @@ export function Products() {
       const prices = variants
         .filter((variant) => variantIds.includes(variant.id))
         .flatMap(collectVariantPrices);
-      const activateAfterImages = !draft?.id && status === "active" && imageFiles.length > 0;
+      const activateAfterImages = status === "active" && !(draft?.images?.length) && imageFiles.length > 0;
       const product = await saveCatalogProduct(
         session.tokens.accessToken,
         company.id,
@@ -1527,13 +1531,16 @@ export function Products() {
         },
         draft?.id,
       );
+      setDraft(product);
       if (imageFiles.length) {
-        await uploadCatalogProductImages(
+        const withImages = await uploadCatalogProductImages(
           session.tokens.accessToken,
           company.id,
           product.id,
           imageFiles,
         );
+        setDraft(withImages);
+        setImageFiles([]);
       }
       if (activateAfterImages) {
         await saveCatalogProduct(
@@ -1564,7 +1571,7 @@ export function Products() {
       setSaving(false);
     }
   };
-  if (error) return <ErrorState message={error} retry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   return (
     <>
       <PageHeader
@@ -1580,6 +1587,9 @@ export function Products() {
               setStatus("active");
               setImageFiles([]);
               setVariantIds([]);
+              setVariantPrices({});
+              setCategoryId(String(categories[0]?.id ?? ""));
+              setShowComboOptions(false);
               setShowAdditions(false);
               setShowIngredients(false);
             }}
@@ -1686,7 +1696,7 @@ export function Products() {
       <Modal
         wide
         open={Boolean(draft)}
-        onClose={() => setDraft(null)}
+        onClose={() => { if (!saving) setDraft(null); }}
         title={draft?.id ? `Editar ${draft.name}` : "Nuevo producto"}
         footer={
           <>
@@ -1909,7 +1919,7 @@ export function Products() {
             <p className="text-xs text-muted-foreground">De 1 a 5 archivos JPG, PNG o WEBP.</p>
           </div>
           <div className="space-y-3 p-4">
-            {draft?.id && draft.images.length ? (
+            {draft?.id && draft.images?.length ? (
               <div className="flex flex-wrap gap-3">
                 {draft.images.map((image) => (
                   <div
@@ -1926,7 +1936,8 @@ export function Products() {
                       aria-label="Eliminar imagen"
                       onClick={async () => {
                         if (!session || !company || !draft) return;
-                        await deleteCatalogProductImage(
+                        if (draft.status === "active" && draft.images.length === 1) { toast.error("Desactiva el producto antes de quitar su última imagen."); return; }
+                        try { await deleteCatalogProductImage(
                           session.tokens.accessToken,
                           company.id,
                           draft.id,
@@ -1936,7 +1947,7 @@ export function Products() {
                           ...draft,
                           images: draft.images.filter((item) => item.id !== image.id),
                         });
-                        await load();
+                        await load(); } catch (reason) { toast.error(serviceErrorMessage(reason)); }
                       }}
                     >
                       <Trash2 className="size-3" />
@@ -1949,12 +1960,12 @@ export function Products() {
               type="file"
               accept="image/jpeg,image/png,image/webp"
               multiple
-              disabled={(draft?.images.length ?? 0) >= 5}
+              disabled={(draft?.images?.length ?? 0) >= 5}
               onChange={(event) =>
                 setImageFiles(
                   Array.from(event.target.files ?? []).slice(
                     0,
-                    Math.max(0, 5 - (draft?.images.length ?? 0)),
+                    Math.max(0, 5 - (draft?.images?.length ?? 0)),
                   ),
                 )
               }
