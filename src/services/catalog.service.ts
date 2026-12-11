@@ -142,6 +142,12 @@ export async function createCatalogProductIngredient(
     })
   ).data.ingredient;
 }
+export async function updateCatalogProductIngredient(accessToken: string, companyId: number, productId: number, ingredient: CatalogIngredient, isRemovable: boolean) {
+  return (await httpRequest<{ ingredient: CatalogIngredient }>({
+    accessToken, companyId, method: "PUT", path: `/company/products/${productId}/ingredients/${ingredient.id}`,
+    body: { name: ingredient.name, is_default: ingredient.is_default, is_removable: isRemovable, status: ingredient.status, sort_order: ingredient.sort_order ?? 1 },
+  })).data.ingredient;
+}
 export async function deleteCatalogProductIngredient(
   accessToken: string,
   companyId: number,

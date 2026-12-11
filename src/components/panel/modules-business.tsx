@@ -97,6 +97,7 @@ import {
   duplicateCatalogProduct,
   duplicateCatalogVariant,
   createCatalogProductIngredient,
+  updateCatalogProductIngredient,
   listCatalogProducts,
   listCatalogVariants,
   listPublicCategories,
@@ -1424,6 +1425,7 @@ export function Products() {
     Array<{ name: string; is_default: boolean; is_removable: boolean }>
   >([]);
   const [addingIngredient, setAddingIngredient] = useState(false);
+  const [updatingIngredientId, setUpdatingIngredientId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     if (!session || !company) return;
@@ -2139,6 +2141,28 @@ export function Products() {
                               {ingredient.is_default ? "Incluido por defecto" : "Opcional"} ·{" "}
                               {ingredient.is_removable ? "Se puede quitar" : "No se quita"}
                             </p>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={Boolean(ingredient.is_removable)}
+                              aria-label={`Permitir quitar ${ingredient.name}`}
+                              disabled={updatingIngredientId !== null}
+                              className="mt-2 flex items-center gap-2 text-xs disabled:opacity-50"
+                              onClick={async () => {
+                                if (!session || !company || !draft.id) return;
+                                setUpdatingIngredientId(ingredient.id);
+                                try {
+                                  const updated = await updateCatalogProductIngredient(session.tokens.accessToken, company.id, draft.id, ingredient, !ingredient.is_removable);
+                                  setDraft((current) => current && current.id === draft.id ? { ...current, ingredients: (current.ingredients ?? []).map((item) => item.id === ingredient.id ? updated : item) } : current);
+                                  toast.success("Configuración del ingrediente guardada.");
+                                  await load();
+                                } catch (reason) { toast.error(serviceErrorMessage(reason)); }
+                                finally { setUpdatingIngredientId(null); }
+                              }}
+                            >
+                              <span className={cn("relative h-6 w-11 rounded-full transition", ingredient.is_removable ? "bg-primary" : "bg-muted-foreground/30")}><span className={cn("absolute top-0.5 size-5 rounded-full bg-card shadow transition", ingredient.is_removable ? "left-5.5" : "left-0.5")} /></span>
+                              Permitir que el cliente lo quite
+                            </button>
                             <label className="mt-2 inline-flex cursor-pointer text-xs font-semibold text-accent">
                               {ingredient.image_url ? "Cambiar imagen" : "Agregar imagen"}
                               <input
